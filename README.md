@@ -33,7 +33,7 @@ Requires Rust (stable, `x86_64-pc-windows-gnu`) and MinGW `windres` on `PATH`.
 .\target\release\mstsc+.exe
 ```
 
-`cargo build --release` alone produces `mstsc-plus.exe`; `build.ps1` copies it to `mstsc+.exe` (crate names cannot contain a `+`). The embedded app icon is compiled from `app.rc` by `build.rs`.
+`cargo build --release` alone produces `mstsc-plus.exe`; `build.ps1` copies it to `mstsc+.exe` (crate names cannot contain a `+`). The icon, banner, toggle patches, page icons and manifest are compiled into the executable as resources (`app.rc` via `build.rs`), so the app ships as a single file and unpacks them to `%LOCALAPPDATA%\mstsc+\assets` on first run.
 
 ## Notes
 - The artwork in `assets/` was extracted from a Windows installation and remains Microsoft's property. This is a personal front-end, not affiliated with Microsoft.

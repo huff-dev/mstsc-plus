@@ -233,6 +233,10 @@ extern "system" {
     fn GetModuleHandleW(name: LPCWSTR) -> HINSTANCE;
     fn CreateActCtxW(ctx: *const ACTCTXW) -> HANDLE;
     fn ActivateActCtx(ctx: HANDLE, cookie: *mut usize) -> BOOL;
+    fn FindResourceW(module: HINSTANCE, name: *const u16, kind: *const u16) -> *mut c_void;
+    fn LoadResource(module: HINSTANCE, res: *mut c_void) -> *mut c_void;
+    fn SizeofResource(module: HINSTANCE, res: *mut c_void) -> u32;
+    fn LockResource(data: *mut c_void) -> *mut c_void;
 }
 
 #[link(name = "comctl32")]
@@ -412,7 +416,63 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+static ASSETS_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Assets embedded in the executable (see app.rc), extracted to a cache folder
+/// on first run so the app can be distributed as a single file.
+const EMBEDDED_ASSETS: [(u16, &str); 12] = [
+    (101, "header.bmp"),
+    (102, "toggle_show.bmp"),
+    (103, "toggle_show_hover.bmp"),
+    (104, "toggle_hide.bmp"),
+    (105, "toggle_hide_hover.bmp"),
+    (106, "app.manifest"),
+    (107, "icons\\devices.bmp"),
+    (108, "icons\\disp_cfg.bmp"),
+    (109, "icons\\disp_colors.bmp"),
+    (110, "icons\\perf.bmp"),
+    (111, "icons\\gen_logon_face.bmp"),
+    (112, "icons\\user.ico"),
+];
+
+unsafe fn ensure_assets() -> std::path::PathBuf {
+    let mut dir = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".to_string());
+    dir.push_str("\\mstsc+\\assets");
+    let root = std::path::PathBuf::from(&dir);
+    let _ = std::fs::create_dir_all(&root);
+    let module = GetModuleHandleW(null());
+    for (id, rel) in EMBEDDED_ASSETS {
+        let target = root.join(rel);
+        if target.exists() {
+            continue;
+        }
+        let name = id as usize as *const u16;
+        let res = FindResourceW(module, name, 10usize as *const u16 /* RT_RCDATA */);
+        if res == null_mut() {
+            continue;
+        }
+        let data = LoadResource(module, res);
+        let size = SizeofResource(module, res);
+        let ptr = LockResource(data);
+        if data == null_mut() || ptr == null_mut() || size == 0 {
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let bytes = std::slice::from_raw_parts(ptr as *const u8, size as usize);
+        let _ = std::fs::write(&target, bytes);
+    }
+    root
+}
+
 fn asset(name: &str) -> Vec<u16> {
+    if let Some(dir) = ASSETS_DIR.get() {
+        let path = dir.join(name);
+        if path.exists() {
+            return wide(&path.to_string_lossy());
+        }
+    }
     let mut dir = std::env::current_exe().unwrap_or_default();
     dir.pop();
     let mut path = dir.join("assets").join(name);
@@ -423,6 +483,7 @@ fn asset(name: &str) -> Vec<u16> {
     }
     wide(&path.to_string_lossy())
 }
+
 
 unsafe fn load_bitmap(name: &str) -> HBITMAP {
     let path = asset(name);
@@ -3388,6 +3449,7 @@ fn main() {
         let _keep_mutex = instance_mutex;
 
         // Opt into comctl32 v6 (visual styles) without needing a resource compiler.
+        ASSETS_DIR.set(ensure_assets()).ok();
         let manifest = asset("app.manifest");
         let act = ACTCTXW {
             cb_size: std::mem::size_of::<ACTCTXW>() as u32,
