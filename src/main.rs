@@ -364,7 +364,9 @@ const WM_TIMER: u32 = 0x0113;
 const SW_RESTORE: i32 = 9;
 const WM_COPYDATA: u32 = 0x004A;
 const LVM_HITTEST: u32 = 0x1012;
-const LVM_SETINSERTMARK: u32 = 0x103A;
+const LVM_GETITEMRECT: u32 = 0x100E;
+const LVM_GETITEMCOUNT: u32 = 0x1004;
+const SS_BLACKRECT: u32 = 0x0000_0004;
 const LVN_BEGINDRAG: i32 = -109;
 const ERROR_ALREADY_EXISTS: u32 = 183;
 const LVM_INSERTCOLUMNW: u32 = 0x1061;
@@ -1181,11 +1183,47 @@ unsafe fn list_hit_row(hwnd: HWND, x: i32, y: i32) -> i32 {
     SendMessageW(hwnd, LVM_HITTEST, 0, &mut hi as *mut LVHITTESTINFO as LPARAM) as i32
 }
 
-unsafe fn set_insert_mark(hwnd: HWND, row: i32) {
-    let mut mark: LVINSERTMARK = zeroed();
-    mark.cb_size = std::mem::size_of::<LVINSERTMARK>() as u32;
-    mark.i_item = row;
-    SendMessageW(hwnd, LVM_SETINSERTMARK, 0, &mut mark as *mut LVINSERTMARK as LPARAM);
+unsafe fn hide_drop_line() {
+    if DROP_LINE != null_mut() {
+        ShowWindow(DROP_LINE, SW_HIDE);
+    }
+}
+
+unsafe fn show_drop_line(hwnd: HWND, row: i32, y: i32) {
+    if DROP_LINE == null_mut() {
+        return;
+    }
+    let count = SendMessageW(hwnd, LVM_GETITEMCOUNT, 0, 0) as i32;
+    if count <= 0 {
+        hide_drop_line();
+        return;
+    }
+    let mut rc: RECT = zeroed();
+    let target = if row >= 0 && row < count { row } else { count - 1 };
+    if SendMessageW(
+        hwnd,
+        LVM_GETITEMRECT,
+        target as WPARAM,
+        &mut rc as *mut RECT as LPARAM,
+    ) == 0
+    {
+        hide_drop_line();
+        return;
+    }
+    let line_y = if row >= 0 && row < count { rc.top } else { rc.bottom };
+    let mut lrc: RECT = zeroed();
+    GetClientRect(hwnd, &mut lrc);
+    SetWindowPos(
+        DROP_LINE,
+        null_mut(),
+        0,
+        line_y - 1,
+        lrc.right,
+        2,
+        SWP_NOZORDER | SWP_NOACTIVATE,
+    );
+    ShowWindow(DROP_LINE, SW_SHOW);
+    let _ = y;
 }
 
 unsafe fn conn_move_row(src_row: i32, dst_row: i32) {
@@ -1233,12 +1271,12 @@ unsafe extern "system" fn conn_list_subclass(
         let x = (lparam & 0xFFFF) as i16 as i32;
         let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
         if msg == WM_MOUSEMOVE {
-            set_insert_mark(hwnd, list_hit_row(hwnd, x, y));
+            show_drop_line(hwnd, list_hit_row(hwnd, x, y), y);
             return 0;
         }
         if msg == WM_LBUTTONUP {
             let row = list_hit_row(hwnd, x, y);
-            set_insert_mark(hwnd, -1);
+            hide_drop_line();
             ReleaseCapture();
             CONN_DRAGGING = false;
             conn_move_row(CONN_DRAG_SRC, row);
@@ -1622,6 +1660,8 @@ unsafe fn build_options(hwnd: HWND, hinst: HINSTANCE) {
     }
     CONN_LIST = list;
     SetWindowSubclass(list, Some(conn_list_subclass), 5, 0);
+    DROP_LINE = child("STATIC", "", SS_BLACKRECT, 0, 0, 10, 2, list, 0);
+    ShowWindow(DROP_LINE, SW_HIDE);
     DragAcceptFiles(list, 1);
     opt_button_id(g, "&Add...", 13, 246, 75, 23, 14001);
     BTN_EDIT = opt_button_id(g, "&Edit...", 94, 246, 75, 23, 14002);
@@ -2098,6 +2138,7 @@ static mut CONN_VISIBLE: Vec<usize> = Vec::new();
 static mut CONN_FILTER: String = String::new();
 static mut CONN_DRAGGING: bool = false;
 static mut CONN_DRAG_SRC: i32 = -1;
+static mut DROP_LINE: HWND = null_mut();
 static mut BTN_EDIT: HWND = null_mut();
 static mut BTN_REMOVE: HWND = null_mut();
 static mut BTN_SAVEAS: HWND = null_mut();
@@ -2124,14 +2165,6 @@ const LVNI_SELECTED: u32 = 0x0002;
 const LVIS_SELECTED: u32 = 0x0002;
 const LVIS_FOCUSED: u32 = 0x0001;
 const LVN_ITEMCHANGED: i32 = -101;
-
-#[repr(C)]
-struct LVINSERTMARK {
-    cb_size: u32,
-    dw_flags: u32,
-    i_item: i32,
-    dw_reserved: u32,
-}
 
 #[repr(C)]
 struct LVHITTESTINFO {
