@@ -366,7 +366,7 @@ const WM_COPYDATA: u32 = 0x004A;
 const LVM_HITTEST: u32 = 0x1012;
 const LVM_GETITEMRECT: u32 = 0x100E;
 const LVM_GETITEMCOUNT: u32 = 0x1004;
-const SS_BLACKRECT: u32 = 0x0000_0004;
+const SS_GRAYRECT: u32 = 0x0000_0006;
 const LVN_BEGINDRAG: i32 = -109;
 const ERROR_ALREADY_EXISTS: u32 = 183;
 const LVM_INSERTCOLUMNW: u32 = 0x1061;
@@ -1660,7 +1660,7 @@ unsafe fn build_options(hwnd: HWND, hinst: HINSTANCE) {
     }
     CONN_LIST = list;
     SetWindowSubclass(list, Some(conn_list_subclass), 5, 0);
-    DROP_LINE = child("STATIC", "", SS_BLACKRECT, 0, 0, 10, 2, list, 0);
+    DROP_LINE = child("STATIC", "", SS_GRAYRECT, 0, 0, 10, 2, list, 0);
     ShowWindow(DROP_LINE, SW_HIDE);
     DragAcceptFiles(list, 1);
     opt_button_id(g, "&Add...", 13, 246, 75, 23, 14001);
