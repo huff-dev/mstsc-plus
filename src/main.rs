@@ -1328,7 +1328,7 @@ unsafe extern "system" fn page_dlgproc(hwnd: HWND, msg: UINT, wparam: WPARAM, _l
         WM_DRAWITEM => {
             let dis = &*(_lparam as *const DrawItemStruct);
             if dis.ctl_id == 9001 {
-                let brush = CreateSolidBrush(0x00BC_BCBC);
+                let brush = CreateSolidBrush(0x0080_8080);
                 FillRect(dis.hdc, &dis.rc_item, brush);
                 DeleteObject(brush as HGDIOBJ);
             }
