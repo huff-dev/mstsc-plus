@@ -577,13 +577,9 @@ unsafe fn user_combo_reset() {
     if USER_COMBO_EX == null_mut() {
         return;
     }
-    loop {
-        let n = SendMessageW(USER_COMBO_EX, 0x040A /* CBEM_GETITEMCOUNT */, 0, 0);
-        if n <= 0 {
-            break;
-        }
-        SendMessageW(USER_COMBO_EX, 0x0401 /* CBEM_DELETEITEM */, 0, 0);
-    }
+    // CBEM_GETITEMCOUNT does not exist (0x040A is CBEM_HASEDITCHANGED), so
+    // delete item 0 repeatedly until the control reports no items left.
+    while SendMessageW(USER_COMBO_EX, 0x0401 /* CBEM_DELETEITEM */, 0, 0) > 0 {}
 }
 
 unsafe fn saved_entries() -> Vec<(String, String)> {
@@ -757,11 +753,16 @@ unsafe fn sync_user_name() {
         LAST_HOST = host.clone();
         user_combo_reset();
         let mut chosen = "None specified".to_string();
+        let mut added: Vec<String> = Vec::new();
         if let Some(conn) = db_connection_for(&host) {
             for u in &conn.users {
                 if u.eq_ignore_ascii_case("None specified") {
                     continue;
                 }
+                if added.iter().any(|a| a.eq_ignore_ascii_case(u)) {
+                    continue;
+                }
+                added.push(u.clone());
                 combo_add_host(USER_COMBO_EX, u);
             }
             if !conn.selected.trim().is_empty() {
