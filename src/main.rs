@@ -179,6 +179,8 @@ extern "system" {
     fn LoadImageW(hinst: HINSTANCE, name: LPCWSTR, typ: UINT, cx: i32, cy: i32, load: UINT) -> HANDLE;
     fn SetFocus(h_wnd: HWND) -> HWND;
     fn GetFocus() -> HWND;
+    fn SetCapture(h_wnd: HWND) -> HWND;
+    fn ReleaseCapture() -> BOOL;
     fn GetClientRect(h_wnd: HWND, rect: *mut RECT) -> BOOL;
     fn GetDC(h_wnd: HWND) -> HDC;
     fn ReleaseDC(h_wnd: HWND, hdc: HDC) -> i32;
@@ -361,6 +363,9 @@ const LVM_DELETEITEM: u32 = 0x1008;
 const WM_TIMER: u32 = 0x0113;
 const SW_RESTORE: i32 = 9;
 const WM_COPYDATA: u32 = 0x004A;
+const LVM_HITTEST: u32 = 0x1012;
+const LVM_SETINSERTMARK: u32 = 0x103A;
+const LVN_BEGINDRAG: i32 = -109;
 const ERROR_ALREADY_EXISTS: u32 = 183;
 const LVM_INSERTCOLUMNW: u32 = 0x1061;
 const LVS_EX_FULLROWSELECT: u32 = 0x0020;
@@ -1158,6 +1163,91 @@ const PAGE_Y: i32 = 103;
 const PAGE_W: i32 = 384;
 const PAGE_H: i32 = 315;
 
+unsafe fn db_save_order() {
+    let ids: Vec<i64> = CONNECTIONS.lock().unwrap().iter().map(|c| c.id).collect();
+    if let Some(api) = &SQLITE {
+        for (i, id) in ids.iter().enumerate() {
+            let stmt = db_prepare("UPDATE connections SET sort_order = ?1 WHERE id = ?2");
+            (api.bind_int64)(stmt, 1, i as i64);
+            (api.bind_int64)(stmt, 2, *id);
+            db_run(stmt);
+        }
+    }
+}
+
+unsafe fn list_hit_row(hwnd: HWND, x: i32, y: i32) -> i32 {
+    let mut hi: LVHITTESTINFO = zeroed();
+    hi.pt = POINT { x, y };
+    SendMessageW(hwnd, LVM_HITTEST, 0, &mut hi as *mut LVHITTESTINFO as LPARAM) as i32
+}
+
+unsafe fn set_insert_mark(hwnd: HWND, row: i32) {
+    let mut mark: LVINSERTMARK = zeroed();
+    mark.cb_size = std::mem::size_of::<LVINSERTMARK>() as u32;
+    mark.i_item = row;
+    SendMessageW(hwnd, LVM_SETINSERTMARK, 0, &mut mark as *mut LVINSERTMARK as LPARAM);
+}
+
+unsafe fn conn_move_row(src_row: i32, dst_row: i32) {
+    let src = match CONN_VISIBLE.get(src_row as usize) {
+        Some(v) => *v,
+        None => return,
+    };
+    let dst = if dst_row < 0 {
+        usize::MAX
+    } else {
+        match CONN_VISIBLE.get(dst_row as usize) {
+            Some(v) => *v,
+            None => return,
+        }
+    };
+    if dst != usize::MAX && dst == src {
+        return;
+    }
+    {
+        let mut items = CONNECTIONS.lock().unwrap();
+        let value = items.remove(src);
+        let insert_at = if dst == usize::MAX {
+            items.len()
+        } else if dst > src {
+            dst - 1
+        } else {
+            dst
+        };
+        let pos = insert_at.min(items.len());
+        items.insert(pos, value);
+    }
+    db_save_order();
+    conn_refresh(None);
+}
+
+unsafe extern "system" fn conn_list_subclass(
+    hwnd: HWND,
+    msg: UINT,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    if CONN_DRAGGING {
+        let x = (lparam & 0xFFFF) as i16 as i32;
+        let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+        if msg == WM_MOUSEMOVE {
+            set_insert_mark(hwnd, list_hit_row(hwnd, x, y));
+            return 0;
+        }
+        if msg == WM_LBUTTONUP {
+            let row = list_hit_row(hwnd, x, y);
+            set_insert_mark(hwnd, -1);
+            ReleaseCapture();
+            CONN_DRAGGING = false;
+            conn_move_row(CONN_DRAG_SRC, row);
+            return 0;
+        }
+    }
+    DefSubclassProc(hwnd, msg, wparam, lparam)
+}
+
 unsafe extern "system" fn page_dlgproc(hwnd: HWND, msg: UINT, wparam: WPARAM, _lparam: LPARAM) -> isize {
     match msg {
         WM_INITDIALOG => 1,
@@ -1200,6 +1290,11 @@ unsafe extern "system" fn page_dlgproc(hwnd: HWND, msg: UINT, wparam: WPARAM, _l
                 conn_update_buttons();
             } else if nm.hwnd_from == CONN_LIST && nm.code == -3 /* NM_DBLCLK */ {
                 conn_edit();
+            } else if nm.hwnd_from == CONN_LIST && nm.code == LVN_BEGINDRAG {
+                let lv = &*(_lparam as *const NMLISTVIEW);
+                CONN_DRAG_SRC = lv.i_item;
+                CONN_DRAGGING = true;
+                SetCapture(CONN_LIST);
             }
             0
         }
@@ -1526,6 +1621,7 @@ unsafe fn build_options(hwnd: HWND, hinst: HINSTANCE) {
         );
     }
     CONN_LIST = list;
+    SetWindowSubclass(list, Some(conn_list_subclass), 5, 0);
     DragAcceptFiles(list, 1);
     opt_button_id(g, "&Add...", 13, 246, 75, 23, 14001);
     BTN_EDIT = opt_button_id(g, "&Edit...", 94, 246, 75, 23, 14002);
@@ -2000,6 +2096,8 @@ static mut BTN_QUICK_ADD: HWND = null_mut();
 static mut QUICK_ADD_HOST: String = String::new();
 static mut CONN_VISIBLE: Vec<usize> = Vec::new();
 static mut CONN_FILTER: String = String::new();
+static mut CONN_DRAGGING: bool = false;
+static mut CONN_DRAG_SRC: i32 = -1;
 static mut BTN_EDIT: HWND = null_mut();
 static mut BTN_REMOVE: HWND = null_mut();
 static mut BTN_SAVEAS: HWND = null_mut();
@@ -2027,6 +2125,34 @@ const LVIS_SELECTED: u32 = 0x0002;
 const LVIS_FOCUSED: u32 = 0x0001;
 const LVN_ITEMCHANGED: i32 = -101;
 
+#[repr(C)]
+struct LVINSERTMARK {
+    cb_size: u32,
+    dw_flags: u32,
+    i_item: i32,
+    dw_reserved: u32,
+}
+
+#[repr(C)]
+struct LVHITTESTINFO {
+    pt: POINT,
+    flags: u32,
+    i_item: i32,
+    i_sub_item: i32,
+    i_group: i32,
+}
+
+#[repr(C)]
+struct NMLISTVIEW {
+    hdr: NMHDR,
+    i_item: i32,
+    i_sub_item: i32,
+    u_new_state: u32,
+    u_old_state: u32,
+    u_changed: u32,
+    pt_action: POINT,
+    l_param: LPARAM,
+}
 #[repr(C)]
 struct LVITEMW {
     mask: u32,
@@ -2158,6 +2284,7 @@ unsafe fn sql_init() -> bool {
     SQLITE = Some(api);
     DB = db;
     db_exec("PRAGMA foreign_keys = ON");
+    db_exec("ALTER TABLE connections ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0");
     db_exec(
         "CREATE TABLE IF NOT EXISTS connections(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2358,7 +2485,7 @@ unsafe fn db_select_user(id: i64, user: &str) {
 
 unsafe fn db_load() -> Vec<Connection> {
     let mut rows = Vec::new();
-    let stmt = db_prepare("SELECT id, name, host, selected FROM connections ORDER BY name COLLATE NOCASE");
+    let stmt = db_prepare("SELECT id, name, host, selected FROM connections ORDER BY sort_order, name COLLATE NOCASE");
     if let Some(api) = &SQLITE {
         loop {
             let rc = (api.step)(stmt);
@@ -2391,7 +2518,7 @@ unsafe fn db_upsert(name: &str, host: &str, user: &str) {
     let user = if user.trim().is_empty() { "None specified" } else { user.trim() };
     let mut id = db_find_host(host);
     if id == 0 {
-        let stmt = db_prepare("INSERT INTO connections(name, host) VALUES(?1, ?2)");
+        let stmt = db_prepare("INSERT INTO connections(name, host, sort_order) VALUES(?1, ?2, (SELECT IFNULL(MAX(sort_order), 0) + 1 FROM connections))");
         db_bind_text(stmt, 1, name);
         db_bind_text(stmt, 2, host);
         db_run(stmt);
