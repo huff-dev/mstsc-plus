@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/images/icon.png" alt="Icon" width="200">
+  <img src="assets/images/icon.png" alt="Icon" width="96">
   <h1 align="center">MSTSC+</h1>
   <p><strong>A recreation of the Windows remote Desktop Connection client (mstsc) in Rust, with some quality-of-life additions, while maintaining the original app's simplicity.</strong></p>
 </div>
