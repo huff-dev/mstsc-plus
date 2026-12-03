@@ -1,0 +1,20 @@
+# Rust build output
+/target/
+**/*.rs.bk
+
+# Backups / archives
+*.zip
+*.7z
+
+# Editor / OS noise
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+
+# Extracted Microsoft artwork (use extract-assets.ps1 to regenerate)
+/assets/app.ico
+/assets/header.bmp
+/assets/toggle_*.bmp
+/assets/icons/*.bmp
+/assets/icons/user.ico
