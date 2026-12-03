@@ -178,6 +178,7 @@ extern "system" {
     fn GetSysColorBrush(index: i32) -> HBRUSH;
     fn LoadImageW(hinst: HINSTANCE, name: LPCWSTR, typ: UINT, cx: i32, cy: i32, load: UINT) -> HANDLE;
     fn SetFocus(h_wnd: HWND) -> HWND;
+    fn GetFocus() -> HWND;
     fn GetClientRect(h_wnd: HWND, rect: *mut RECT) -> BOOL;
     fn GetDC(h_wnd: HWND) -> HDC;
     fn ReleaseDC(h_wnd: HWND, hdc: HDC) -> i32;
@@ -2822,6 +2823,35 @@ unsafe fn fit_entry_list_column() {
     let width = (lrc.right - 2).max(0);
     SendMessageW(ENTRY_LIST, LVM_SETCOLUMNWIDTH, 0, width as LPARAM);
 }
+unsafe fn entry_add_user() {
+    let user = window_text(ENTRY_EDITS[2]).trim().to_string();
+    if user.is_empty() || ENTRY_USERS.iter().any(|u| u.eq_ignore_ascii_case(&user)) {
+        return;
+    }
+    ENTRY_USERS.push(user.clone());
+    let mut buf = wide(&user);
+    let mut item: LVITEMW = zeroed();
+    item.mask = LVIF_TEXT | LVIF_IMAGE;
+    item.i_item = (ENTRY_USERS.len() - 1) as i32;
+    item.psz_text = buf.as_mut_ptr();
+    item.cch_text_max = buf.len() as i32;
+    item.i_image = 0;
+    SendMessageW(
+        ENTRY_LIST,
+        LVM_INSERTITEMW,
+        0,
+        &mut item as *mut LVITEMW as LPARAM,
+    );
+    fit_entry_list_column();
+    let host = window_text(ENTRY_EDITS[1]).trim().to_string();
+    if !host.is_empty() {
+        let cid = db_find_host(&host);
+        if cid != 0 {
+            db_add_user(cid, &user);
+        }
+    }
+}
+
 unsafe extern "system" fn entry_dlgproc(hwnd: HWND, msg: UINT, wparam: WPARAM, _lparam: LPARAM) -> isize {
     match msg {
         WM_INITDIALOG => {
@@ -2952,44 +2982,26 @@ unsafe extern "system" fn entry_dlgproc(hwnd: HWND, msg: UINT, wparam: WPARAM, _
                     EnableWindow(ENTRY_ADD_BTN, has as BOOL);
                 }
             } else if id == 1 {
-                let (n, h, u) = entry_read_edits();
-                if n.is_empty() || h.is_empty() {
-                    let text = wide("Name and Computer are required.");
-                    let caption = wide("mstsc+");
-                    MessageBoxW(hwnd, text.as_ptr(), caption.as_ptr(), 0x0000_0030 /* MB_ICONWARNING */);
-                    let focus = if n.is_empty() { ENTRY_EDITS[0] } else { ENTRY_EDITS[1] };
-                    SetFocus(focus);
+                let enter_adds_user = GetFocus() == ENTRY_EDITS[2]
+                    && !window_text(ENTRY_EDITS[2]).trim().is_empty();
+                if enter_adds_user {
+                    entry_add_user();
                 } else {
-                    ENTRY_NAME = format!("{}\u{1}{}\u{1}{}", n, h, u);
-                    ENTRY_OK = true;
-                    DestroyWindow(hwnd);
-                }
-            } else if id == 3 {
-                let user = window_text(ENTRY_EDITS[2]).trim().to_string();
-                if !user.is_empty() && !ENTRY_USERS.iter().any(|u| u.eq_ignore_ascii_case(&user)) {
-                    ENTRY_USERS.push(user.clone());
-                    let mut buf = wide(&user);
-                    let mut item: LVITEMW = zeroed();
-                    item.mask = LVIF_TEXT | LVIF_IMAGE;
-                    item.i_item = (ENTRY_USERS.len() - 1) as i32;
-                    item.psz_text = buf.as_mut_ptr();
-                    item.cch_text_max = buf.len() as i32;
-                    item.i_image = 0;
-                    SendMessageW(
-                        ENTRY_LIST,
-                        LVM_INSERTITEMW,
-                        0,
-                        &mut item as *mut LVITEMW as LPARAM,
-                    );
-                    fit_entry_list_column();
-                    let host = window_text(ENTRY_EDITS[1]).trim().to_string();
-                    if !host.is_empty() {
-                        let cid = db_find_host(&host);
-                        if cid != 0 {
-                            db_add_user(cid, &user);
-                        }
+                    let (n, h, u) = entry_read_edits();
+                    if n.is_empty() || h.is_empty() {
+                        let text = wide("Name and Computer are required.");
+                        let caption = wide("mstsc+");
+                        MessageBoxW(hwnd, text.as_ptr(), caption.as_ptr(), 0x0000_0030 /* MB_ICONWARNING */);
+                        let focus = if n.is_empty() { ENTRY_EDITS[0] } else { ENTRY_EDITS[1] };
+                        SetFocus(focus);
+                    } else {
+                        ENTRY_NAME = format!("{}\u{1}{}\u{1}{}", n, h, u);
+                        ENTRY_OK = true;
+                        DestroyWindow(hwnd);
                     }
                 }
+            } else if id == 3 {
+                entry_add_user();
             } else if id == 4 {
                 let sel = SendMessageW(
                     ENTRY_LIST,
