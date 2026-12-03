@@ -467,21 +467,27 @@ unsafe fn ensure_assets() -> std::path::PathBuf {
 }
 
 fn asset(name: &str) -> Vec<u16> {
-    if let Some(dir) = ASSETS_DIR.get() {
-        let path = dir.join(name);
+    // Prefer assets shipped next to the executable, then the source tree
+    // (development), then the unpacked copy of the embedded resources.
+    let mut dir = std::env::current_exe().unwrap_or_default();
+    dir.pop();
+    let side = dir.join("assets").join(name);
+    if side.exists() {
+        return wide(&side.to_string_lossy());
+    }
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets")
+        .join(name);
+    if source.exists() {
+        return wide(&source.to_string_lossy());
+    }
+    if let Some(root) = ASSETS_DIR.get() {
+        let path = root.join(name);
         if path.exists() {
             return wide(&path.to_string_lossy());
         }
     }
-    let mut dir = std::env::current_exe().unwrap_or_default();
-    dir.pop();
-    let mut path = dir.join("assets").join(name);
-    if !path.exists() {
-        path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("assets")
-            .join(name);
-    }
-    wide(&path.to_string_lossy())
+    wide(&side.to_string_lossy())
 }
 
 
