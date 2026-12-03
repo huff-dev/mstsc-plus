@@ -180,6 +180,9 @@ extern "system" {
     fn SetFocus(h_wnd: HWND) -> HWND;
     fn GetFocus() -> HWND;
     fn SetCapture(h_wnd: HWND) -> HWND;
+    fn MapWindowPoints(from: HWND, to: HWND, points: *mut POINT, count: u32) -> i32;
+    fn CreateSolidBrush(color: u32) -> HBRUSH;
+    fn DeleteObject(obj: HGDIOBJ) -> BOOL;
     fn ReleaseCapture() -> BOOL;
     fn GetClientRect(h_wnd: HWND, rect: *mut RECT) -> BOOL;
     fn GetDC(h_wnd: HWND) -> HDC;
@@ -366,7 +369,9 @@ const WM_COPYDATA: u32 = 0x004A;
 const LVM_HITTEST: u32 = 0x1012;
 const LVM_GETITEMRECT: u32 = 0x100E;
 const LVM_GETITEMCOUNT: u32 = 0x1004;
-const SS_GRAYRECT: u32 = 0x0000_0006;
+const SS_OWNERDRAW: u32 = 0x0000_000B;
+const WS_DISABLED: u32 = 0x0800_0000;
+const WM_DRAWITEM: u32 = 0x002B;
 const LVN_BEGINDRAG: i32 = -109;
 const ERROR_ALREADY_EXISTS: u32 = 183;
 const LVM_INSERTCOLUMNW: u32 = 0x1061;
@@ -1213,15 +1218,19 @@ unsafe fn show_drop_line(hwnd: HWND, row: i32, y: i32) {
     let line_y = if row >= 0 && row < count { rc.top } else { rc.bottom };
     let mut lrc: RECT = zeroed();
     GetClientRect(hwnd, &mut lrc);
+    let page = GetParent(hwnd);
+    let mut pt = POINT { x: 0, y: line_y - 1 };
+    MapWindowPoints(hwnd, page, &mut pt, 1);
     SetWindowPos(
         DROP_LINE,
         null_mut(),
-        0,
-        line_y - 1,
+        pt.x,
+        pt.y,
         lrc.right,
         2,
         SWP_NOZORDER | SWP_NOACTIVATE,
     );
+    InvalidateRect(DROP_LINE, null(), 1);
     ShowWindow(DROP_LINE, SW_SHOW);
     let _ = y;
 }
@@ -1316,6 +1325,16 @@ unsafe extern "system" fn page_dlgproc(hwnd: HWND, msg: UINT, wparam: WPARAM, _l
             }
             1
         }
+        WM_DRAWITEM => {
+            let dis = &*(_lparam as *const DrawItemStruct);
+            if dis.ctl_id == 9001 {
+                let brush = CreateSolidBrush(0x00BC_BCBC);
+                FillRect(dis.hdc, &dis.rc_item, brush);
+                DeleteObject(brush as HGDIOBJ);
+            }
+            1
+        }
+
         WM_HSCROLL => {
             if (_lparam as HWND) == TRACK_SIZE {
                 update_size_label();
@@ -1660,7 +1679,7 @@ unsafe fn build_options(hwnd: HWND, hinst: HINSTANCE) {
     }
     CONN_LIST = list;
     SetWindowSubclass(list, Some(conn_list_subclass), 5, 0);
-    DROP_LINE = child("STATIC", "", SS_GRAYRECT, 0, 0, 10, 2, list, 0);
+    DROP_LINE = child("STATIC", "", SS_OWNERDRAW | WS_DISABLED, 0, 0, 10, 2, g, 9001);
     ShowWindow(DROP_LINE, SW_HIDE);
     DragAcceptFiles(list, 1);
     opt_button_id(g, "&Add...", 13, 246, 75, 23, 14001);
@@ -2165,6 +2184,19 @@ const LVNI_SELECTED: u32 = 0x0002;
 const LVIS_SELECTED: u32 = 0x0002;
 const LVIS_FOCUSED: u32 = 0x0001;
 const LVN_ITEMCHANGED: i32 = -101;
+
+#[repr(C)]
+struct DrawItemStruct {
+    ctl_type: u32,
+    ctl_id: u32,
+    item_id: u32,
+    item_action: u32,
+    item_state: u32,
+    hwnd_item: HWND,
+    hdc: HDC,
+    rc_item: RECT,
+    item_data: usize,
+}
 
 #[repr(C)]
 struct LVHITTESTINFO {
