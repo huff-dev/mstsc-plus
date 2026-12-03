@@ -2744,7 +2744,7 @@ unsafe fn update_quick_add() {
         && db_connection_for(&host).is_none();
     ShowWindow(BTN_QUICK_ADD, if show { SW_SHOW } else { SW_HIDE });
 }
-unsafe fn show_opened_host(host: &str, populate_user: bool) {
+unsafe fn show_opened_host(host: &str, _populate_user: bool) {
     if COMBO_EDIT == null_mut() || host.trim().is_empty() {
         return;
     }
@@ -2752,13 +2752,10 @@ unsafe fn show_opened_host(host: &str, populate_user: bool) {
     set_window_text(COMBO_EDIT, host);
     SYNCING = false;
     LAST_EDIT_LEN = host.chars().count();
-    if populate_user {
-        LAST_HOST.clear();
-        sync_user_name();
-    } else {
-        let status = wide("You will be asked for credentials when you connect.");
-        set_window_text(LINK, &String::from_utf16_lossy(&status[..status.len() - 1]));
-    }
+    // Opening a session always re-derives the user name for that host, so a
+    // previously typed/selected name never leaks onto the new connection.
+    LAST_HOST.clear();
+    sync_user_name();
 }
 
 fn rdp_file_host(path: &str) -> Option<String> {
