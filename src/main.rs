@@ -579,12 +579,7 @@ unsafe fn user_combo_reset() {
         return;
     }
     // CBEM_GETITEMCOUNT does not exist (0x040A is CBEM_HASEDITCHANGED), so
-    // delete item 0 repeatedly until the control reports no items left.
-    for _ in 0..256 {
-        if SendMessageW(USER_COMBO_EX, 0x0401 /* CBEM_DELETEITEM */, 0, 0) <= 0 {
-            break;
-        }
-    }
+    SendMessageW(USER_COMBO_EX, 0x014B /* CB_RESETCONTENT */, 0, 0);
 }
 
 unsafe fn saved_entries() -> Vec<(String, String)> {
@@ -768,7 +763,8 @@ unsafe fn sync_user_name() {
                     continue;
                 }
                 added.push(u.clone());
-                combo_add_host(USER_COMBO_EX, u);
+                let mut ubuf = wide(u);
+                SendMessageW(USER_COMBO_EX, 0x0143 /* CB_ADDSTRING */, 0, ubuf.as_mut_ptr() as LPARAM);
             }
             if !conn.selected.trim().is_empty() {
                 chosen = conn.selected.clone();
@@ -3600,8 +3596,7 @@ unsafe fn connect_home() {
     // Only send a user name that was actually picked from the drop-down;
     // otherwise let the client prompt with an empty field.
     let picked = USER_COMBO_EX != null_mut() && {
-        let combo = GetWindow(USER_COMBO_EX, 5 /* GW_CHILD */);
-        SendMessageW(combo, CB_GETCURSEL, 0, 0) >= 0
+        SendMessageW(USER_COMBO_EX, CB_GETCURSEL, 0, 0) >= 0
     };
     if !picked || user == "None specified" {
         user.clear();
@@ -3775,8 +3770,8 @@ fn main() {
         COMBO = combo;
         COMBO_EDIT = combo_edit;
         let user_label = child("STATIC", "User name:", SS_LEFT, 11, 120, 57, 13, hwnd, 0);
-        let user_combo_ex = child(
-            "ComboBoxEx32",
+        let user_combo = child(
+            "COMBOBOX",
             "",
             WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWN | CBS_AUTOHSCROLL,
             81,
@@ -3786,11 +3781,18 @@ fn main() {
             hwnd,
             IDC_USER_NAME as isize,
         );
-        SendMessageW(user_combo_ex, WM_SETFONT, FONT as WPARAM, 1);
-        let user_combo = GetWindow(user_combo_ex, 5);
-        let user_edit = GetWindow(user_combo, 5);
+        SendMessageW(user_combo, WM_SETFONT, FONT as WPARAM, 1);
+        let mut uinfo: COMBOBOXINFO = zeroed();
+        uinfo.cb_size = std::mem::size_of::<COMBOBOXINFO>() as u32;
+        SendMessageW(
+            user_combo,
+            CB_GETCOMBOBOXINFO,
+            0,
+            &mut uinfo as *mut COMBOBOXINFO as LPARAM,
+        );
+        let user_edit = uinfo.hwnd_item;
         USER_NAME = user_edit;
-        USER_COMBO_EX = user_combo_ex;
+        USER_COMBO_EX = user_combo;
         set_window_text(user_edit, "None specified");
         let user_cue = wide("User name");
         SendMessageW(user_edit, 0x1501 /* EM_SETCUEBANNER */, 1, user_cue.as_ptr() as LPARAM);
@@ -3825,9 +3827,9 @@ fn main() {
         let help = child("BUTTON", "&Close", WS_TABSTOP, 323, 190, 75, 23, hwnd, 2);
         CONNECT_BTN = connect;
         HELP_BTN = help;
-        COLLAPSED = [computer_label, combo_ex, user_label, user_combo_ex, link, BTN_QUICK_ADD];
+        COLLAPSED = [computer_label, combo_ex, user_label, user_combo, link, BTN_QUICK_ADD];
 
-        for h in [computer_label, combo_ex, combo, user_label, user_combo_ex, user_combo, link, connect, help] {
+        for h in [computer_label, combo_ex, combo, user_label, user_combo, link, connect, help] {
             SendMessageW(h, WM_SETFONT, FONT as WPARAM, 1);
         }
 
