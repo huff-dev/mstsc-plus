@@ -432,7 +432,7 @@ static ASSETS_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock
 
 /// Assets embedded in the executable (see app.rc), extracted to a cache folder
 /// on first run so the app can be distributed as a single file.
-const EMBEDDED_ASSETS: [(u16, &str); 12] = [
+const EMBEDDED_ASSETS: [(u16, &str); 13] = [
     (101, "header.bmp"),
     (102, "toggle_show.bmp"),
     (103, "toggle_show_hover.bmp"),
@@ -445,6 +445,7 @@ const EMBEDDED_ASSETS: [(u16, &str); 12] = [
     (110, "icons\\perf.bmp"),
     (111, "icons\\gen_logon_face.bmp"),
     (112, "icons\\user.ico"),
+    (113, "app.ico"),
 ];
 
 unsafe fn ensure_assets() -> std::path::PathBuf {
@@ -579,7 +580,11 @@ unsafe fn user_combo_reset() {
     }
     // CBEM_GETITEMCOUNT does not exist (0x040A is CBEM_HASEDITCHANGED), so
     // delete item 0 repeatedly until the control reports no items left.
-    while SendMessageW(USER_COMBO_EX, 0x0401 /* CBEM_DELETEITEM */, 0, 0) > 0 {}
+    for _ in 0..256 {
+        if SendMessageW(USER_COMBO_EX, 0x0401 /* CBEM_DELETEITEM */, 0, 0) <= 0 {
+            break;
+        }
+    }
 }
 
 unsafe fn saved_entries() -> Vec<(String, String)> {
